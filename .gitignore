@@ -1,0 +1,17 @@
+.agents/
+.playwright-cli/
+output/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+frontend/node_modules/
+frontend/dist/
+*service-account*.json
+*.key
+*.pem
+*.tsbuildinfo
