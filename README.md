@@ -2,7 +2,7 @@
 
 **Physics-verified Wi-Fi placement & electromagnetic wave studio powered by Gemini 4, Gemini Managed Agents, and Gemini Audio.**
 
-Every apartment in Singapore has a reinforced concrete household shelter (bomb shelter) that attenuates 5 GHz / 6 GHz Wi-Fi by **28–35 dB**—turning back bedrooms into dead zones. **DeadZone** converts any floorplan photo and spoken instruction into a real-time 2D/3D electromagnetic simulation, using a **Gemini Managed Agent** (`antigravity-preview-09-2026`) backed by a deterministic multi-wall RF solver to prove where routers should sit so every room gets fast, legal coverage.
+Every apartment in Singapore has a reinforced concrete household shelter (bomb shelter) that attenuates 5 GHz / 6 GHz Wi-Fi by **28–35 dB**—turning back bedrooms into dead zones. **DeadZone** converts any floorplan photo and spoken instruction into a real-time 2D/3D electromagnetic simulation, using a **Gemini Managed Agent** (`antigravity-preview-09-2026`) backed by a deterministic multi-wall RF solver to prove the single best wall-snapped spot for your router so every room gets fast, legal coverage.
 
 ![DeadZone 3D Cutaway — Live FDTD Waves & Wall-Penetration Signal Rays](docs/screenshots/3d-waves-rays.png)
 
@@ -16,7 +16,7 @@ Architectural cutaway walls automatically dip toward the camera so interior floo
 ![3D Iso-Contour Heatmap with Wall Penetration Rays](docs/screenshots/3d-heatmap-contours.png)
 
 ### 2. One-Click Optimization (`Fix my Wi-Fi`) & Before/After Split Compare
- Gemini never guesses coordinates by eye: candidate router placements are verified against a deterministic ITU-R P.1238 + Keenan-Motley multi-wall diffraction solver across habitable coverage, priority room SLAs, wireless mesh backhaul (`>= -58 dBm`), wall/wet-zone DRC, and Singapore IMDA EIRP limits (`<= 23 dBm`).
+Gemini never guesses coordinates by eye: candidate single-router placements are verified against a deterministic ITU-R P.1238 + Keenan-Motley multi-wall diffraction solver across habitable coverage, priority room SLAs, wall/wet-zone placement DRC, and Singapore IMDA EIRP limits (`<= 23 dBm`).
 
 | Optimized 3D Coverage (`69% → 85.9%`, `603 Mbps` avg) | 3D Split Compare (`Before` vs. `After`) |
 | :---: | :---: |
@@ -44,7 +44,7 @@ flowchart LR
     subgraph Server["FastAPI Backend (Single-Container Cloud Run)"]
         Vision["Floorplan Vectorizer\n(gemini-4-neon Structured JSON)"]
         Audio["Dual-Speed Voice Router\n(gemini-4-neon + gemini-3.8-flash-lite-tts)"]
-        RF["Deterministic Multi-Wall RF Solver\n(NumPy + SciPy 5-Gate Verifier)"]
+        RF["Deterministic Multi-Wall RF Solver\n(NumPy + SciPy 4-Gate Verifier)"]
     end
 
     subgraph Cloud["Gemini Enterprise Agent Platform"]
@@ -72,7 +72,7 @@ flowchart LR
 ├── backend/
 │   ├── main.py              # FastAPI app, SSE optimizer stream, static SPA server
 │   ├── config.py            # Unified google-genai client & env configuration
-│   ├── rf_engine.py         # Vectorized multi-wall RF solver, 5-gate DRC & optimizer
+│   ├── rf_engine.py         # Vectorized multi-wall RF solver, 4-gate DRC & optimizer
 │   ├── gemini_vision.py     # Floorplan image -> structured metric geometry
 │   ├── managed_agent.py     # Gemini Managed Agent (Interactions API) + fallback
 │   ├── gemini_audio.py      # Native audio command parser + TTS synthesis
