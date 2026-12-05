@@ -13,7 +13,9 @@ load_dotenv()
 
 # Centralized Gemini 4 & Managed Agent model configuration
 GEMINI_VISION_MODEL: str = os.getenv("GEMINI_VISION_MODEL", "gemini-4-neon")
+GEMINI_VISION_FALLBACK_MODEL: str = os.getenv("GEMINI_VISION_FALLBACK_MODEL", "gemini-3.8-flash")
 GEMINI_AUDIO_MODEL: str = os.getenv("GEMINI_AUDIO_MODEL", "gemini-4-neon")
+GEMINI_AUDIO_FALLBACK_MODEL: str = os.getenv("GEMINI_AUDIO_FALLBACK_MODEL", "gemini-3.8-flash")
 GEMINI_TTS_MODEL: str = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
 GEMINI_MANAGED_AGENT: str = os.getenv("GEMINI_MANAGED_AGENT", "antigravity-preview-09-2026")
 MANAGED_AGENT_TIMEOUT_SECONDS: int = int(os.getenv("MANAGED_AGENT_TIMEOUT_SECONDS", "60"))
@@ -67,7 +69,9 @@ def get_auth_status() -> dict[str, Any]:
         "location": location,
         "models": {
             "vision": GEMINI_VISION_MODEL,
+            "vision_fallback": GEMINI_VISION_FALLBACK_MODEL,
             "audio": GEMINI_AUDIO_MODEL,
+            "audio_fallback": GEMINI_AUDIO_FALLBACK_MODEL,
             "tts": GEMINI_TTS_MODEL,
             "managed_agent": GEMINI_MANAGED_AGENT,
         },

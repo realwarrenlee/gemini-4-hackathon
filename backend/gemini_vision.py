@@ -12,7 +12,12 @@ from typing import Iterable
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from backend.config import GEMINI_VISION_MODEL, get_genai_client, is_gemini_configured
+from backend.config import (
+    GEMINI_VISION_FALLBACK_MODEL,
+    GEMINI_VISION_MODEL,
+    get_genai_client,
+    is_gemini_configured,
+)
 from backend.schemas import (
     DoorSegment,
     FloorplanConstraints,
@@ -353,9 +358,9 @@ async def vectorize_floorplan_image(
         "walls, structural walls, doors, and realistic fibre ONT + bedroom/study priority targets."
     )
 
-    def _call_vision() -> object:
+    def _call_vision(model_name: str) -> object:
         return client.models.generate_content(
-            model=GEMINI_VISION_MODEL,
+            model=model_name,
             contents=[user_prompt, image_part],
             config=types.GenerateContentConfig(
                 system_instruction=VISION_SYSTEM_PROMPT,
@@ -367,18 +372,40 @@ async def vectorize_floorplan_image(
 
     response: object | None = None
     last_exc: Exception | None = None
+    active_model = GEMINI_VISION_MODEL
+    switched_to_fallback = False
     for attempt in range(1, _MAX_VISION_RETRIES + 1):
         try:
-            response = await asyncio.to_thread(_call_vision)
+            response = await asyncio.to_thread(_call_vision, active_model)
             break
         except Exception as exc:
             last_exc = exc
             if attempt < _MAX_VISION_RETRIES and _is_retryable_vision_error(exc):
+                if (
+                    _is_rate_limit_error(exc)
+                    and not switched_to_fallback
+                    and GEMINI_VISION_FALLBACK_MODEL
+                    and GEMINI_VISION_FALLBACK_MODEL != active_model
+                ):
+                    logger.warning(
+                        "Gemini Vision model '%s' rate-limited for '%s' (attempt %d/%d); "
+                        "falling back immediately to '%s'",
+                        active_model,
+                        filename,
+                        attempt,
+                        _MAX_VISION_RETRIES,
+                        GEMINI_VISION_FALLBACK_MODEL,
+                    )
+                    active_model = GEMINI_VISION_FALLBACK_MODEL
+                    switched_to_fallback = True
+                    continue
+
                 delay = _RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
                 if delay > 0:
                     delay += random.uniform(0.0, delay * 0.25)
                 logger.warning(
-                    "Gemini Vision transient error for '%s' (attempt %d/%d): %s; retrying in %.2fs",
+                    "Gemini Vision transient error on '%s' for '%s' (attempt %d/%d): %s; retrying in %.2fs",
+                    active_model,
                     filename,
                     attempt,
                     _MAX_VISION_RETRIES,

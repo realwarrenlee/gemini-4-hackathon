@@ -298,6 +298,57 @@ def test_vectorize_floorplan_raises_rate_limit_error_when_exhausted(monkeypatch:
     assert fake_client.models.generate_content.call_count == gemini_vision._MAX_VISION_RETRIES
 
 
+def test_vectorize_floorplan_falls_back_to_secondary_model_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    gemini_vision._VISION_CACHE.clear()
+    pt = gemini_vision.VisionPoint2D
+    raw_extracted = gemini_vision.VisionFloorplanExtraction(
+        id="fallback-plan",
+        name="Fallback Plan",
+        width_m=10.0,
+        height_m=8.0,
+        walls=[
+            WallSegment(id="w1", x1=0.0, y1=0.0, x2=10.0, y2=0.0, material="structural_concrete", thickness_m=0.2),
+        ],
+        doors=[],
+        rooms=[
+            gemini_vision.VisionRoomPolygon(
+                id="r1",
+                name="Living Room",
+                polygon=[pt(x=0.0, y=0.0), pt(x=5.0, y=0.0), pt(x=5.0, y=4.0), pt(x=0.0, y=4.0)],
+                is_forbidden_default=False,
+                center=pt(x=2.5, y=2.0),
+            ),
+        ],
+        constraints=gemini_vision.VisionFloorplanConstraints(
+            fixed_ont=pt(x=1.0, y=2.0),
+            priority_targets=[],
+            forbidden_zones=[],
+            max_nodes=1,
+        ),
+    )
+
+    models_called: list[str] = []
+
+    def _fallback_on_429(*, model, **_kwargs):
+        models_called.append(model)
+        if model == gemini_vision.GEMINI_VISION_MODEL:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+        return SimpleNamespace(parsed=raw_extracted, text=raw_extracted.model_dump_json())
+
+    fake_client = MagicMock()
+    fake_client.models.generate_content.side_effect = _fallback_on_429
+
+    monkeypatch.setattr(gemini_vision, "is_gemini_configured", lambda: True)
+    monkeypatch.setattr(gemini_vision, "get_genai_client", lambda: fake_client)
+    monkeypatch.setattr(gemini_vision, "_RETRY_BASE_DELAY_SECONDS", 0.0)
+
+    result = asyncio.run(
+        gemini_vision.vectorize_floorplan_image(b"\xff\xd8fallback-img", "image/jpeg", "plan.jpg")
+    )
+    assert result.id == "fallback-plan"
+    assert models_called == [gemini_vision.GEMINI_VISION_MODEL, gemini_vision.GEMINI_VISION_FALLBACK_MODEL]
+
+
 # ---------------------------------------------------------------------------
 # 2. Managed Agent Streaming + Timeout Fallback Tests
 # ---------------------------------------------------------------------------
@@ -569,3 +620,41 @@ def test_synthesize_speech_tts_graceful_fallback(monkeypatch: pytest.MonkeyPatch
     b64, mime = asyncio.run(gemini_audio.synthesize_speech_tts("Hello DeadZone"))
     assert b64 is None
     assert mime == "audio/wav"
+
+
+def test_voice_command_audio_falls_back_to_secondary_model_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_intent = gemini_audio._VoiceIntent(
+        transcript="Switch to 2.4 GHz",
+        route="instant_tweak",
+        band_ghz=2.4,
+    )
+    models_called: list[str] = []
+
+    def _fallback_on_429(*, model, **_kwargs):
+        models_called.append(model)
+        if model == gemini_audio.GEMINI_AUDIO_MODEL:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+        return SimpleNamespace(parsed=fake_intent, text=fake_intent.model_dump_json())
+
+    fake_client = MagicMock()
+    fake_client.models.generate_content.side_effect = _fallback_on_429
+
+    monkeypatch.setattr(gemini_audio, "is_gemini_configured", lambda: True)
+    monkeypatch.setattr(gemini_audio, "get_genai_client", lambda: fake_client)
+    monkeypatch.setattr(gemini_audio, "_AUDIO_RETRY_BASE_DELAY_SECONDS", 0.0)
+
+    async def _no_tts(_text: str) -> tuple[str | None, str]:
+        return None, "audio/wav"
+
+    monkeypatch.setattr(gemini_audio, "synthesize_speech_tts", _no_tts)
+
+    req = VoiceCommandRequest(
+        floorplan=_sample_floorplan(),
+        current_nodes=_sample_nodes(),
+        band_ghz=5.0,
+    )
+    resp = asyncio.run(
+        gemini_audio.process_voice_command(req, audio_bytes=b"fake-wav", audio_mime="audio/wav")
+    )
+    assert resp.updated_band_ghz == 2.4
+    assert models_called == [gemini_audio.GEMINI_AUDIO_MODEL, gemini_audio.GEMINI_AUDIO_FALLBACK_MODEL]

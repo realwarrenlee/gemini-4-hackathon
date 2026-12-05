@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
+import random
 import re
 from typing import Literal
 
@@ -11,11 +13,21 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from backend.config import (
+    GEMINI_AUDIO_FALLBACK_MODEL,
     GEMINI_AUDIO_MODEL,
     GEMINI_TTS_MODEL,
     get_genai_client,
     is_gemini_configured,
 )
+from backend.gemini_vision import (
+    VisionRateLimitError,
+    _is_rate_limit_error,
+    _is_retryable_vision_error,
+)
+
+logger = logging.getLogger("deadzone.audio")
+_MAX_AUDIO_RETRIES = 3
+_AUDIO_RETRY_BASE_DELAY_SECONDS = 1.0
 from backend.schemas import (
     FloorplanConstraints,
     FloorplanGeometry,
@@ -244,9 +256,9 @@ async def process_voice_command(
         else:
             contents.append(f"User text command: {req.text.strip()}")
 
-        def _call_audio_intent() -> object:
+        def _call_audio_intent(model_name: str) -> object:
             return client.models.generate_content(
-                model=GEMINI_AUDIO_MODEL,
+                model=model_name,
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=VOICE_SYSTEM_PROMPT,
@@ -256,20 +268,67 @@ async def process_voice_command(
                 ),
             )
 
-        try:
-            response = await asyncio.to_thread(_call_audio_intent)
-            parsed = getattr(response, "parsed", None)
-            if isinstance(parsed, _VoiceIntent):
-                intent = parsed
-            elif parsed is not None:
-                intent = _VoiceIntent.model_validate(parsed)
-            else:
-                intent = _VoiceIntent.model_validate_json(getattr(response, "text", "") or "{}")
-        except Exception as exc:
+        response: object | None = None
+        last_exc: Exception | None = None
+        active_model = GEMINI_AUDIO_MODEL
+        switched_to_fallback = False
+        for attempt in range(1, _MAX_AUDIO_RETRIES + 1):
+            try:
+                response = await asyncio.to_thread(_call_audio_intent, active_model)
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt < _MAX_AUDIO_RETRIES and _is_retryable_vision_error(exc):
+                    if (
+                        _is_rate_limit_error(exc)
+                        and not switched_to_fallback
+                        and GEMINI_AUDIO_FALLBACK_MODEL
+                        and GEMINI_AUDIO_FALLBACK_MODEL != active_model
+                    ):
+                        logger.warning(
+                            "Gemini Audio model '%s' rate-limited (attempt %d/%d); "
+                            "falling back immediately to '%s'",
+                            active_model,
+                            attempt,
+                            _MAX_AUDIO_RETRIES,
+                            GEMINI_AUDIO_FALLBACK_MODEL,
+                        )
+                        active_model = GEMINI_AUDIO_FALLBACK_MODEL
+                        switched_to_fallback = True
+                        continue
+
+                    delay = _AUDIO_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+                    if delay > 0:
+                        delay += random.uniform(0.0, delay * 0.25)
+                    await asyncio.sleep(delay)
+                    continue
+                break
+
+        if response is not None:
+            try:
+                parsed = getattr(response, "parsed", None)
+                if isinstance(parsed, _VoiceIntent):
+                    intent = parsed
+                elif parsed is not None:
+                    intent = _VoiceIntent.model_validate(parsed)
+                else:
+                    intent = _VoiceIntent.model_validate_json(getattr(response, "text", "") or "{}")
+            except Exception as exc:
+                if req.text and req.text.strip():
+                    intent = _local_parse_text_intent(req.text, req.floorplan)
+                else:
+                    raise RuntimeError(f"Gemini Audio command parsing failed: {exc}") from exc
+        else:
+            assert last_exc is not None
             if req.text and req.text.strip():
                 intent = _local_parse_text_intent(req.text, req.floorplan)
+            elif _is_rate_limit_error(last_exc):
+                raise VisionRateLimitError(
+                    f"Gemini Audio is temporarily rate-limited (429 RESOURCE_EXHAUSTED) "
+                    f"after {_MAX_AUDIO_RETRIES} attempts. Please wait a few seconds and try again."
+                ) from last_exc
             else:
-                raise RuntimeError(f"Gemini Audio command parsing failed: {exc}") from exc
+                raise RuntimeError(f"Gemini Audio command parsing failed: {last_exc}") from last_exc
     else:
         if req.text and req.text.strip():
             intent = _local_parse_text_intent(req.text, req.floorplan)
